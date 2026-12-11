@@ -190,7 +190,7 @@ spike -l --isa=rv32im_zicsr_zicntr -m0x80000000:0x100000 build/matmul_ref.elf 2>
 spike -d --isa=rv32im_zicsr_zicntr -m0x80000000:0x100000 build/matmul_ref.elf   # depurador interactivo
 ```
 
-En el depurador: `until pc 0 80000000` para llegar al inicio, `reg 0 a0` para ver un
+En el depurador: `until pc 0 0x80000000` para llegar al inicio, `reg 0 a0` para ver un
 registro, Enter para avanzar una instrucción, `q` para salir.
 
 En el repo [riscv-verilator-tests](https://github.com/hackko/riscv-verilator-tests) se va un

@@ -210,7 +210,7 @@ instrucción**.
 | Spike | Modelo de referencia de la ISA (co-simulación contra el RTL) |
 | 9% de uso del tile | El "memory wall": mover datos cuesta más que calcular |
 
-**Verificación vs emulación:** en una empresa de chips, DV (simulación) cubre casos
+**Verificación vs emulación:** en el diseño de chips, DV (simulación) cubre casos
 puntuales con mucha visibilidad, y emulación corre cargas largas y reales (Linux, kernels de
 IA, estrés multicore). Cuando emulación encuentra un bug, DV lo reproduce en simulación y lo
 convierte en un test dirigido de la regresión. El ejercicio 11 practica justo ese flujo.

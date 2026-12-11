@@ -27,14 +27,21 @@ queues** shared with a **host**. Everything runs in Verilator on a laptop.
    **completion queue (CQ)** and bumps `CQ.tail`.
 5. The host consumes completions; at the end it sets `SQ.stop`, the firmware exits.
 6. `tests/run_tests.py` compares every C against a NumPy golden model.
+7. With `--spike`, the same jobs are also computed **in software** by a plain C matmul
+   running on [Spike](https://github.com/riscv-software-src/riscv-isa-sim), the official
+   RISC-V ISA simulator. Three independent answers must agree: NumPy, RTL tile, Spike.
 
 ## Quick start (Linux or WSL2 Ubuntu)
 
 ```bash
-sudo apt install verilator clang lld llvm python3-numpy
+bash scripts/setup_ubuntu.sh   # apt packages + builds Spike into /opt/riscv (~10 min, once)
 make            # builds firmware (clang -> rv32im) and the simulator
 make test       # 29 jobs: directed edge cases + random, checked against NumPy
+make spike      # same, plus every job recomputed in software on Spike
 ```
+
+Only need the RTL part? `SKIP_SPIKE=1 bash scripts/setup_ubuntu.sh` (or just
+`sudo apt install verilator clang lld llvm python3-numpy`).
 
 Expected end of output:
 
@@ -43,6 +50,17 @@ Tile busy 16847 of 188664 firmware cycles (8.9%): the rest is the scheduler copy
 29/29 jobs passed
 REGRESSION PASSED
 ```
+
+With `make spike` the table gets two more columns (`spike` = checksum of C on Spike matches,
+`spk_instr` = instructions Spike needed to do the matmul in software):
+
+```
+ id name                     MxNxK      status   data  fw_cyc tile_cyc ... spike spk_instr  result
+  3 16x16x16                 16x16x16   OK       ok     29788     4096 ... ok        36779  PASS
+```
+
+16x16x16 costs the tile 4096 MAC cycles; the same matmul in software is ~37k instructions,
+which on PicoRV32 (CPI ~4-6) would be ~150k-220k cycles. That gap is why NPUs exist.
 
 More options:
 
@@ -65,6 +83,8 @@ The firmware log (`[fw] job 3 status=0 cycles=29788 tile_cycles=4096`) is in `bu
 | `sw/fw/` | Boot code, linker script, scheduler loop | NPU firmware |
 | `sim/sim_main.cpp` | Loads firmware, submits jobs, reads completions | Host driver + emulation transactor |
 | `tests/run_tests.py` | Job generator, golden model, report | Test framework / regression |
+| `sw/ref/` | Software matmul + HTIF console for Spike | ISA reference model run |
+| `scripts/setup_ubuntu.sh` | Installs Verilator, toolchains, builds Spike | Lab setup |
 
 ## Things to notice
 
@@ -78,8 +98,13 @@ The firmware log (`[fw] job 3 status=0 cycles=29788 tile_cycles=4096`) is in `bu
 
 ## Practice
 
-Start with [docs/COMO_FUNCIONA.md](docs/COMO_FUNCIONA.md) (step-by-step guide in Spanish), then [docs/EXERCISES.md](docs/EXERCISES.md): eleven exercises, from reading waveforms to
+Start with [docs/COMO_FUNCIONA.md](docs/COMO_FUNCIONA.md) (step-by-step guide in Spanish, including how Spike is used), then [docs/EXERCISES.md](docs/EXERCISES.md): eleven exercises, from reading waveforms to
 adding a DMA engine, interrupts, a second tile, memory-latency experiments, turning a random failure into a directed test, and CI.
+
+## Related projects
+
+- [riscv-basic-soc](https://github.com/hackko/riscv-basic-soc): the smallest RISC-V SoC (core + RAM + UART) and the same program on Verilator and Spike.
+- [riscv-verilator-tests](https://github.com/hackko/riscv-verilator-tests): the official riscv-tests on PicoRV32, instruction-by-instruction comparison against Spike, and experiments.
 
 ## License
 

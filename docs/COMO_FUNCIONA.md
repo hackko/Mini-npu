@@ -143,6 +143,60 @@ elemento. También comprueba que los jobs inválidos devuelvan el error correcto
 Prueba que el checker sirve: rompe algo a propósito en `npu_tile.sv`, recompila y confirma
 que la regresión falla.
 
+## 7b. Spike: el modelo de referencia de la ISA
+
+**Spike** (`riscv-isa-sim`) es el simulador oficial de RISC-V. No tiene ciclos, buses ni
+caches: ejecuta instrucción por instrucción exactamente como dice la especificación. En
+la industria se usa como *modelo de referencia*: si tu core (RTL) y Spike no coinciden,
+alguno de los dos está mal, y casi siempre es el RTL.
+
+Aquí lo usamos para una tercera opinión sobre cada job:
+
+| Quién calcula C | Cómo |
+| --- | --- |
+| NumPy | `golden()` en `run_tests.py` (int64 y luego recorte a int32) |
+| Tile (RTL en Verilator) | El firmware programa el MAC y copia C de regreso |
+| Spike | `sw/ref/matmul_ref.c`: los mismos 3 `for` de siempre, en instrucciones RISC-V |
+
+Cómo funciona `make spike` (o `python3 tests/run_tests.py --spike`):
+
+1. `run_tests.py` genera `build/jobs_data.c`: cada matriz A y B como arreglo de C
+   (`static const uint32_t a3[] = {0x...};`) y una tabla `JOBS[]` con M, N, K y punteros.
+2. Compila `sw/ref/*.c` + `jobs_data.c` con clang para `rv32im_zicsr`, con el linker script
+   `sw/ref/link_spike.ld` (RAM en `0x80000000`, que es donde Spike espera el programa).
+3. Corre `spike --isa=rv32im_zicsr_zicntr -m0x80000000:0x100000 build/matmul_ref.elf`.
+4. El programa imprime `job N checksum 0x... instret M` por cada job.
+5. El checksum es FNV-1a sobre las palabras de C. Python calcula el mismo checksum sobre
+   el resultado de NumPy y sobre el del tile: los tres deben ser iguales.
+
+**¿Cómo imprime algo un programa en Spike si no hay UART?** Con **HTIF** (Host-Target
+Interface), dos variables especiales `tohost` / `fromhost` en la sección `.tohost`:
+
+- `tohost = (código << 1) | 1` termina la simulación con ese código de salida.
+- `tohost = &magic_mem` pide al host una *syscall*; `magic_mem = {64 (write), 1 (stdout),
+  &buffer, longitud}`. Spike la ejecuta y responde escribiendo `fromhost`.
+
+Es el mismo patrón que el SQ/CQ del NPU: memoria compartida + una variable que avisa.
+
+**El número `spk_instr`** dice cuántas instrucciones costó la multiplicación en software.
+16x16x16 son 4096 MACs: el tile las hace en 4096 ciclos, el software necesita ~37 000
+instrucciones (cargas, multiplicación, suma, índices, saltos), y en PicoRV32 con CPI de 4 a 6
+serían más de 150 000 ciclos. Por eso existen los aceleradores.
+
+Para ver cada instrucción que Spike ejecuta:
+
+```bash
+spike -l --isa=rv32im_zicsr_zicntr -m0x80000000:0x100000 build/matmul_ref.elf 2>&1 | head -40
+spike -d --isa=rv32im_zicsr_zicntr -m0x80000000:0x100000 build/matmul_ref.elf   # depurador interactivo
+```
+
+En el depurador: `until pc 0 80000000` para llegar al inicio, `reg 0 a0` para ver un
+registro, Enter para avanzar una instrucción, `q` para salir.
+
+En el repo [riscv-verilator-tests](https://github.com/hackko/riscv-verilator-tests) se va un
+paso más allá: se compara la traza del core RTL contra la de Spike **instrucción por
+instrucción**.
+
 ## 8. Cómo se conecta con un chip real
 
 | mini-NPU | En un SoC de IA real |
@@ -153,6 +207,7 @@ que la regresión falla.
 | SQ / CQ en RAM | Colas de comandos entre driver y firmware |
 | `sim_main.cpp` + DPI | Driver del host + transactores del emulador |
 | `run_tests.py` + NumPy | Framework de pruebas + modelo de referencia |
+| Spike | Modelo de referencia de la ISA (co-simulación contra el RTL) |
 | 9% de uso del tile | El "memory wall": mover datos cuesta más que calcular |
 
 **Verificación vs emulación:** en una empresa de chips, DV (simulación) cubre casos
@@ -162,7 +217,8 @@ convierte en un test dirigido de la regresión. El ejercicio 11 practica justo e
 
 ## 9. Plan para tu primera sesión (2–3 horas)
 
-1. `make test` y lee la tabla de resultados.
+0. `bash scripts/setup_ubuntu.sh` (una sola vez, ~10 min por Spike).
+1. `make test` y lee la tabla de resultados. Luego `make spike` y compara `tile_cyc` con `spk_instr`.
 2. Abre `build/sim.log` y relaciona cada línea `[fw]` con el código de `main.c`.
 3. `llvm-objdump -d build/firmware.elf` y encuentra el ciclo de espera del tile (paso 4).
 4. Compila con trazas y encuentra en GTKWave un `sw` a la UART (paso 3) y `tile.busy` de un job.

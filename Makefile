@@ -1,6 +1,7 @@
 # mini-NPU build
 #   make            build firmware + simulator
 #   make test       build and run the regression
+#   make spike      regression + every job recomputed in software on Spike (3-way check)
 #   make TRACE=1    build with waveform support (then: python3 tests/run_tests.py --trace)
 #   make clean
 
@@ -22,7 +23,7 @@ ifeq ($(TRACE),1)
 VFLAGS   += --trace -CFLAGS -DVM_TRACE=1
 endif
 
-.PHONY: all test clean
+.PHONY: all test spike clean
 all: $(BUILD)/firmware.bin $(BUILD)/obj_dir/Vsoc_top
 
 $(BUILD)/firmware.elf: $(FW_SRCS) sw/fw/link.ld sw/include/npu_map.h
@@ -38,6 +39,9 @@ $(BUILD)/obj_dir/Vsoc_top: $(RTL) sim/sim_main.cpp sw/include/npu_map.h
 
 test: all
 	python3 tests/run_tests.py
+
+spike: all
+	python3 tests/run_tests.py --spike
 
 clean:
 	rm -rf $(BUILD)

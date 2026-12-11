@@ -11,8 +11,11 @@ Usage:
     python3 tests/run_tests.py                  # default regression
     python3 tests/run_tests.py --random 50 --seed 7
     python3 tests/run_tests.py --trace          # also dump build/wave.vcd (needs make TRACE=1)
+    python3 tests/run_tests.py --spike          # also check every job on Spike (RISC-V software)
 """
 import argparse
+import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -95,12 +98,66 @@ def read_results(path):
     return results
 
 
+# ---------------- Spike reference (RISC-V software on the official ISA simulator) ----------
+SPIKE = shutil.which("spike") or "/opt/riscv/bin/spike"
+REF_SRCS = ["sw/ref/start.S", "sw/ref/htif.c", "sw/ref/matmul_ref.c"]
+RV_FLAGS = ["--target=riscv32-unknown-elf", "-march=rv32im_zicsr", "-mabi=ilp32", "-mno-relax",
+            "-O2", "-ffreestanding", "-nostdlib", "-fno-builtin", "-fuse-ld=lld",
+            "-Wl,--no-relax", "-T", "sw/ref/link_spike.ld"]
+
+
+def fnv1a(words):
+    h = 2166136261
+    for w in words:
+        h = ((h ^ int(w)) * 16777619) & 0xFFFFFFFF
+    return h
+
+
+def write_ref_data(path, jobs):
+    """C file with the jobs that are valid for the tile, used by sw/ref/matmul_ref.c."""
+    ok = [j for j in jobs if expected_status(j) == STATUS_OK]
+    out = ["#include <stdint.h>",
+           "typedef struct { uint32_t id, m, n, k; const int32_t *a, *b; } ref_job_t;"]
+    for j in ok:
+        for name in ("a", "b"):
+            vals = ", ".join(f"0x{int(v) & 0xFFFFFFFF:08x}u" for v in j[name].ravel())
+            out.append(f"static const uint32_t {name}{j['id']}[] = {{{vals}}};")
+    out.append(f"const uint32_t NUM_JOBS = {len(ok)};")
+    out.append("const ref_job_t JOBS[] = {")
+    out += [f"  {{{j['id']}, {j['m']}, {j['n']}, {j['k']}, "
+            f"(const int32_t *)a{j['id']}, (const int32_t *)b{j['id']}}}," for j in ok]
+    out.append("};")
+    path.write_text("\n".join(out) + "\n")
+
+
+def run_spike_reference(jobs):
+    """Build and run sw/ref on Spike. Returns {job_id: (checksum, instret)} or None."""
+    if not Path(SPIKE).exists():
+        print("Spike not found: install it (scripts/setup_ubuntu.sh) or drop --spike")
+        return None
+    data = BUILD / "jobs_data.c"
+    elf = BUILD / "matmul_ref.elf"
+    write_ref_data(data, jobs)
+    cc = subprocess.run(["clang", *RV_FLAGS, "-Isw/ref", *REF_SRCS, str(data), "-o", str(elf)],
+                        cwd=ROOT, capture_output=True, text=True)
+    if cc.returncode != 0:
+        sys.exit("Spike reference build failed:\n" + cc.stderr)
+    r = subprocess.run([SPIKE, "--isa=rv32im_zicsr_zicntr", "-m0x80000000:0x100000", str(elf)],
+                       capture_output=True, text=True, timeout=300)
+    (BUILD / "spike.log").write_text(r.stdout + r.stderr)
+    out = {}
+    for m in re.finditer(r"job (\d+) checksum 0x([0-9a-f]+) instret (\d+)", r.stdout):
+        out[int(m[1])] = (int(m[2], 16), int(m[3]))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--random", type=int, default=20, help="number of random jobs")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--submit-interval", type=int, default=200, help="cycles between submissions")
     ap.add_argument("--trace", action="store_true", help="dump build/wave.vcd")
+    ap.add_argument("--spike", action="store_true", help="also check every job on Spike")
     args = ap.parse_args()
 
     if not SIM.exists() or not FIRMWARE.exists():
@@ -123,24 +180,37 @@ def main():
         print(proc.stdout[-2000:], proc.stderr[-2000:])
 
     results = read_results(results_file)
+    spike = run_spike_reference(jobs) if args.spike else None
 
     print(f"\n{'id':>3} {'name':<24} {'MxNxK':<10} {'status':<14} {'data':<5} "
-          f"{'fw_cyc':>8} {'tile_cyc':>8} {'tile%':>6} {'latency':>8}  result")
+          f"{'fw_cyc':>8} {'tile_cyc':>8} {'tile%':>6} {'latency':>8}"
+          + (f" {'spike':<5} {'spk_instr':>9}" if spike is not None else "") + "  result")
     failures = 0
     for j in jobs:
         r = results[j["id"]]
         exp = expected_status(j)
         ok = bool(r["done"]) and r["status"] == exp
         data = "-"
+        spk = "-"
+        spk_instr = ""
         if ok and exp == STATUS_OK:
             match = np.array_equal(r["c"], golden(j))
             data = "ok" if match else "BAD"
             ok = ok and match
+            if spike is not None:
+                got = spike.get(j["id"])
+                if got is None:
+                    spk, ok = "MISS", False
+                else:
+                    same = got[0] == fnv1a(golden(j).ravel()) == fnv1a(r["c"].ravel())
+                    spk, spk_instr = ("ok" if same else "BAD"), str(got[1])
+                    ok = ok and same
         util = 100.0 * r["tile_cycles"] / r["fw_cycles"] if r["fw_cycles"] else 0.0
         failures += 0 if ok else 1
         dims = f"{j['m']}x{j['n']}x{j['k']}"
         print(f"{j['id']:>3} {j['name']:<24} {dims:<10} {STATUS_NAME.get(r['status'], r['status']):<14} "
-              f"{data:<5} {r['fw_cycles']:>8} {r['tile_cycles']:>8} {util:>5.1f}% {r['latency']:>8}  "
+              f"{data:<5} {r['fw_cycles']:>8} {r['tile_cycles']:>8} {util:>5.1f}% {r['latency']:>8}"
+              + (f" {spk:<5} {spk_instr:>9}" if spike is not None else "") + "  "
               f"{'PASS' if ok else 'FAIL (expected ' + STATUS_NAME[exp] + ')'}")
 
     ok_jobs = [results[j["id"]] for j in jobs if expected_status(j) == STATUS_OK]

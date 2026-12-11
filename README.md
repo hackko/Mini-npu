@@ -78,8 +78,8 @@ The firmware log (`[fw] job 3 status=0 cycles=29788 tile_cycles=4096`) is in `bu
 
 ## Practice
 
-See [docs/EXERCISES.md](docs/EXERCISES.md): ten exercises, from reading waveforms to
-adding a DMA engine, interrupts, a second tile, memory-latency experiments and CI.
+Start with [docs/COMO_FUNCIONA.md](docs/COMO_FUNCIONA.md) (step-by-step guide in Spanish), then [docs/EXERCISES.md](docs/EXERCISES.md): eleven exercises, from reading waveforms to
+adding a DMA engine, interrupts, a second tile, memory-latency experiments, turning a random failure into a directed test, and CI.
 
 ## License
 

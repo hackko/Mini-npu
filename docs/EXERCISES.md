@@ -82,6 +82,19 @@ SoC instead of the scheduler firmware, reporting pass/fail through `SIM_EXIT`.
 
 - **Done when** at least the `add`, `lw`, `sw` and `beq` tests pass.
 
+## 11. From an "emulation" failure to a directed test
+
+This mirrors how verification and emulation teams work together: a long random run finds a
+bug, and someone turns it into a small, repeatable test.
+
+- Plant a subtle bug that only shows up in rare cases (for example, the tile gives a wrong
+  result only when `K == 7`, or the firmware mishandles the queue wrapping past entry 15).
+- Find it with a long random run (`--random 200`, different seeds).
+- Reduce it: find the smallest job that fails, and add it as a named directed case in
+  `make_jobs()` so it runs in every regression.
+- **Done when** the directed test fails with the bug, passes without it, and you can
+  explain in two sentences how you went from a random failure to the root cause.
+
 ## 10. Continuous integration
 
 Add a GitHub Actions workflow that installs Verilator, clang and lld, runs `make test` on

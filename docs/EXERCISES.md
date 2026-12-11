@@ -82,6 +82,13 @@ SoC instead of the scheduler firmware, reporting pass/fail through `SIM_EXIT`.
 
 - **Done when** at least the `add`, `lw`, `sw` and `beq` tests pass.
 
+## 10. Continuous integration
+
+Add a GitHub Actions workflow that installs Verilator, clang and lld, runs `make test` on
+every push, and uploads `build/sim.log` as an artifact.
+
+- **Done when** the badge on your repo is green and a planted bug turns it red.
+
 ## 11. From an "emulation" failure to a directed test
 
 This mirrors how verification and emulation teams work together: a long random run finds a
@@ -94,10 +101,3 @@ bug, and someone turns it into a small, repeatable test.
   `make_jobs()` so it runs in every regression.
 - **Done when** the directed test fails with the bug, passes without it, and you can
   explain in two sentences how you went from a random failure to the root cause.
-
-## 10. Continuous integration
-
-Add a GitHub Actions workflow that installs Verilator, clang and lld, runs `make test` on
-every push, and uploads `build/sim.log` as an artifact.
-
-- **Done when** the badge on your repo is green and a planted bug turns it red.
